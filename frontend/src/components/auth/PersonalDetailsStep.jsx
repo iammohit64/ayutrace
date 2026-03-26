@@ -26,7 +26,7 @@ const PersonalDetailsStep = ({ onNext }) => {
 
   const onSubmit = (data) => {
     if (!walletAddress) {
-      toast.error("Please connect your MetaMask wallet first!");
+      toast.error("Please connect your wallet first!");
       connectWallet();
       return;
     }
@@ -51,7 +51,7 @@ const PersonalDetailsStep = ({ onNext }) => {
             onClick={connectWallet}
             className="mt-3 text-xs text-[#34d399] hover:underline"
           >
-            Reconnect MetaMask
+            Reconnect Wallet
           </button>
         )}
       </div>

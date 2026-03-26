@@ -1,6 +1,12 @@
-import React, { useState, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
+import React, { useState } from "react";
+import { useWriteContract } from "wagmi";
+import { keccak256, toBytes } from "viem";
+import toast, { Toaster } from "react-hot-toast";
 import {
+  ShieldCheck,
+  UserPlus,
+  Activity,
+  Key,
   History,
   User,
   Users,
@@ -8,466 +14,238 @@ import {
   FlaskConical,
   LogOut,
   Loader2,
+  Search,
   Calendar,
   MapPin,
   FileText,
-  Search,
   ChevronDown,
   ChevronUp,
   ChevronLeft,
   ChevronRight,
+  AlertCircle,
 } from "lucide-react";
-import toast, { Toaster } from "react-hot-toast";
+
+import { useContracts } from "../hooks/useContracts";
 import { useAuthStore } from "../stores/useAuthStore";
 
-// Reusable UI components
-const Card = ({ children }) => (
-  <div className="bg-slate-900/40 backdrop-blur-md border border-slate-700/50 p-6 shadow-2xl space-y-6">
-    {children}
-  </div>
-);
+// ─── Constants ────────────────────────────────────────────────────────────────
+const ROLE_HASHES = {
+  ORIGINATOR_ROLE: keccak256(toBytes("ORIGINATOR_ROLE")),
+  VERIFIER_ROLE:   keccak256(toBytes("VERIFIER_ROLE")),
+  PROCESSOR_ROLE:  keccak256(toBytes("PROCESSOR_ROLE")),
+  ADMIN_ROLE:      keccak256(toBytes("ADMIN_ROLE")),
+};
 
-const SectionTitle = ({ title }) => (
-  <h3 className="text-xl text-white font-semibold border-b border-slate-700/50 pb-2">
-    {title}
-  </h3>
-);
+const NAV = [
+  { id: "authorize", label: "Grant Authorization", icon: Key },
+  { id: "history",   label: "All Reports",         icon: History },
+  { id: "profile",   label: "Profile",             icon: User },
+];
 
-// Loading component
-const LoadingSpinner = ({ message = "Loading..." }) => (
-  <div className="flex items-center justify-center py-12">
-    <div className="text-center">
-      <Loader2 className="h-12 w-12 text-[#34d399] animate-spin mx-auto mb-4" />
-      <p className="text-slate-400">{message}</p>
-    </div>
-  </div>
-);
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+const fmtDate = (d) =>
+  d ? new Date(d).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "N/A";
 
-// Pagination component
-const Pagination = ({ currentPage, totalPages, onPageChange }) => {
-  const getPageNumbers = () => {
-    const pages = [];
-    const maxVisiblePages = 5;
+// Safe fetch — reads store state directly, never via reactive prop
+// This prevents any 401 from calling logout() and triggering auth guard
+const safeFetch = async (path) => {
+  const { accessToken } = useAuthStore.getState();
+  const res = await fetch(`http://localhost:5000${path}`, {
+    headers: {
+      Authorization: `Bearer ${accessToken}`,
+      "Content-Type": "application/json",
+    },
+    credentials: "include",
+  });
+  if (!res.ok) throw new Error(`${res.status}`);
+  return res.json();
+};
 
-    if (totalPages <= maxVisiblePages) {
-      for (let i = 1; i <= totalPages; i++) {
-        pages.push(i);
-      }
-    } else {
-      if (currentPage <= 3) {
-        pages.push(1, 2, 3, "...", totalPages);
-      } else if (currentPage >= totalPages - 2) {
-        pages.push(1, "...", totalPages - 2, totalPages - 1, totalPages);
-      } else {
-        pages.push(
-          1,
-          "...",
-          currentPage - 1,
-          currentPage,
-          currentPage + 1,
-          "...",
-          totalPages
-        );
-      }
-    }
+// ─── Authorize Section (working new code — zero changes) ─────────────────────
+const AuthorizeSection = ({ address, abi, isSupported }) => {
+  const [targetAddress, setTargetAddress] = useState("");
+  const [selectedRole, setSelectedRole]   = useState("ORIGINATOR_ROLE");
 
-    return pages;
+  const { writeContract, isPending } = useWriteContract({
+    mutation: {
+      onSuccess: () => {
+        toast.success("Participant successfully authorized on-chain!");
+        setTargetAddress("");
+      },
+      onError: (error) => toast.error(error.shortMessage || "Authorization failed"),
+    },
+  });
+
+  const handleAuthorize = (e) => {
+    e.preventDefault();
+    if (!isSupported) return toast.error("Please connect to a supported network.");
+    if (!targetAddress || !targetAddress.startsWith("0x") || targetAddress.length !== 42)
+      return toast.error("Please enter a valid Ethereum address.");
+    writeContract({
+      address,
+      abi,
+      functionName: "authorizeParticipant",
+      args: [targetAddress, ROLE_HASHES[selectedRole]],
+    });
   };
 
-  if (totalPages <= 1) return null;
-
   return (
-    <div className="flex items-center justify-between mt-6 pt-6 border-t border-slate-700/50">
-      <div className="text-sm text-slate-400">
-        Page {currentPage} of {totalPages}
-      </div>
-      <div className="flex items-center gap-2">
-        <button
-          onClick={() => onPageChange(currentPage - 1)}
-          disabled={currentPage === 1}
-          className="flex items-center gap-1 px-3 py-2 text-sm bg-slate-700/50 border border-slate-600 text-slate-300 disabled:opacity-50 disabled:cursor-not-allowed hover:bg-slate-600/50 transition-all duration-300"
-        >
-          <ChevronLeft className="h-4 w-4" />
-          Previous
-        </button>
+    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      {/* Form */}
+      <div className="lg:col-span-2 space-y-6">
+        <h2 className="text-xl font-bold text-white flex items-center gap-2">
+          <Key className="w-5 h-5 text-emerald-400" />
+          Grant On-Chain Authorization
+        </h2>
 
-        {getPageNumbers().map((page, index) =>
-          page === "..." ? (
-            <span
-              key={`ellipsis-${index}`}
-              className="px-3 py-2 text-sm text-slate-500"
-            >
-              ...
-            </span>
-          ) : (
-            <button
-              key={page}
-              onClick={() => onPageChange(page)}
-              className={`px-3 py-2 text-sm border transition-all duration-300 ${
-                currentPage === page
-                  ? "bg-[#34d399] border-[#34d399] text-slate-900 font-semibold"
-                  : "bg-slate-700/50 border-slate-600 text-slate-300 hover:bg-slate-600/50"
-              }`}
-            >
-              {page}
-            </button>
-          )
+        {!isSupported && (
+          <div className="flex items-center gap-3 px-4 py-3 bg-yellow-500/10 border border-yellow-500/30 rounded-2xl text-yellow-400 text-sm">
+            <AlertCircle className="h-4 w-4 flex-shrink-0" />
+            Connect to a supported network to authorize participants.
+          </div>
         )}
 
-        <button
-          onClick={() => onPageChange(currentPage + 1)}
-          disabled={currentPage === totalPages}
-          className="flex items-center gap-1 px-3 py-2 text-sm bg-slate-700/50 border border-slate-600 text-slate-300 disabled:opacity-50 disabled:cursor-not-allowed hover:bg-slate-600/50 transition-all duration-300"
-        >
-          Next
-          <ChevronRight className="h-4 w-4" />
-        </button>
+        <form onSubmit={handleAuthorize} className="space-y-5">
+          <div>
+            <label className="block text-sm font-medium text-slate-400 mb-2">
+              Participant Wallet Address
+            </label>
+            <input
+              type="text"
+              value={targetAddress}
+              onChange={(e) => setTargetAddress(e.target.value)}
+              className="w-full px-5 py-4 bg-slate-950 border border-slate-800 rounded-2xl text-white placeholder-slate-600 focus:outline-none focus:border-emerald-500 font-mono text-sm transition-colors disabled:opacity-50"
+              placeholder="0x..."
+              disabled={isPending}
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-slate-400 mb-2">
+              Access Role
+            </label>
+            <select
+              value={selectedRole}
+              onChange={(e) => setSelectedRole(e.target.value)}
+              className="w-full px-5 py-4 bg-slate-950 border border-slate-800 rounded-2xl text-white focus:outline-none focus:border-emerald-500 transition-colors disabled:opacity-50"
+              disabled={isPending}
+            >
+              <option value="ORIGINATOR_ROLE">Originator (Farmer / Creator)</option>
+              <option value="VERIFIER_ROLE">Verifier (Lab / Auditor)</option>
+              <option value="PROCESSOR_ROLE">Processor (Manufacturer)</option>
+              <option value="ADMIN_ROLE">Co-Administrator</option>
+            </select>
+          </div>
+
+          <button
+            type="submit"
+            disabled={isPending || !isSupported}
+            className={`w-full py-4 rounded-2xl font-bold flex items-center justify-center gap-2 transition-all ${
+              isPending || !isSupported
+                ? "bg-slate-800 text-slate-500 cursor-not-allowed"
+                : "bg-emerald-500 hover:bg-emerald-400 text-slate-950 shadow-lg shadow-emerald-500/20 active:scale-[0.98]"
+            }`}
+          >
+            {isPending ? (
+              <>
+                <Loader2 className="w-5 h-5 animate-spin" />
+                Executing Admin Transaction...
+              </>
+            ) : (
+              <>
+                <UserPlus className="w-5 h-5" />
+                Authorize Wallet
+              </>
+            )}
+          </button>
+        </form>
+      </div>
+
+      {/* Pending panel */}
+      <div className="bg-slate-950/50 border border-slate-800 rounded-2xl p-6">
+        <h3 className="font-semibold text-white mb-3">Pending Approvals</h3>
+        <p className="text-xs text-slate-500 mb-4">
+          Addresses registered on the backend that lack an on-chain role will appear here.
+        </p>
+        <div className="text-center py-8 text-slate-500 border border-dashed border-slate-800 rounded-xl text-sm">
+          No pending requests found.
+        </div>
       </div>
     </div>
   );
 };
 
-// Filter/Search component
-const ReportsFilter = ({
-  searchTerm,
-  setSearchTerm,
-  statusFilter,
-  setStatusFilter,
-}) => (
-  <div className="bg-slate-800/30 p-4 border border-slate-700/50 mb-6">
-    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-      <div className="relative">
-        <Search className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
-        <input
-          type="text"
-          placeholder="Search reports by ID, name, etc..."
-          value={searchTerm}
-          onChange={(e) => setSearchTerm(e.target.value)}
-          className="w-full pl-10 pr-4 py-2 bg-slate-700/50 border border-slate-600 text-white transition-all duration-300 hover:border-[#34d399] focus:border-[#34d399] focus:ring-1 focus:outline-none"
-        />
-      </div>
-      <select
-        value={statusFilter}
-        onChange={(e) => setStatusFilter(e.target.value)}
-        className="px-4 py-2 bg-slate-700/50 border border-slate-600 text-white transition-all duration-300 hover:border-[#34d399] focus:border-[#34d399] focus:ring-1 focus:outline-none"
-      >
-        <option value="all">All Statuses</option>
-        <option value="completed">Completed</option>
-        <option value="in-progress">In Progress</option>
-        <option value="final">Final</option>
-        <option value="cancelled">Cancelled</option>
-      </select>
-    </div>
-  </div>
-);
+// ─── Expandable row ───────────────────────────────────────────────────────────
+const ExpandableRow = ({ report, isExpanded, onToggle }) => {
+  const typeBadge = {
+    Harvest:       <span className="flex items-center gap-1 text-green-400"><Users className="h-3.5 w-3.5" />Harvest</span>,
+    Manufacturing: <span className="flex items-center gap-1 text-blue-400"><Factory className="h-3.5 w-3.5" />Manufacturing</span>,
+    Lab:           <span className="flex items-center gap-1 text-purple-400"><FlaskConical className="h-3.5 w-3.5" />Lab</span>,
+  };
 
-// Expandable Report Row Component
-const ExpandableReportRow = ({
-  report,
-  expandedRows,
-  toggleExpanded,
-  index,
-  isAllReportsView,
-}) => {
-  const isExpanded = expandedRows.includes(index);
-
-  const getReportTypeIcon = (type) => {
-    switch (type) {
-      case "Harvest":
-        return <Users className="h-4 w-4 text-green-400" />;
-      case "Manufacturing":
-        return <Factory className="h-4 w-4 text-blue-400" />;
-      case "Lab":
-        return <FlaskConical className="h-4 w-4 text-purple-400" />;
-      default:
-        return null;
+  const statusCls = (s) => {
+    switch (s?.toLowerCase()) {
+      case "completed": case "final":     return "bg-emerald-500/20 text-emerald-400 border border-emerald-500/30";
+      case "in-progress":                 return "bg-blue-500/20 text-blue-400 border border-blue-500/30";
+      case "cancelled":                   return "bg-red-500/20 text-red-400 border border-red-500/30";
+      default:                            return "bg-yellow-500/20 text-yellow-400 border border-yellow-500/30";
     }
   };
 
-  // Modified logic for rendering basic cells without value column
-  const renderBasicInfo = () => {
-    let identifierCell, detailsCell, statusCell;
-
-    const statusBadge = (status) => {
-      const styles = {
-        completed: "bg-green-600/30 text-green-400",
-        final: "bg-green-600/30 text-green-400",
-        "in-progress": "bg-blue-600/30 text-blue-400",
-        cancelled: "bg-red-600/30 text-red-400",
-        default: "bg-yellow-600/30 text-yellow-400",
-      };
-      return (
-        <span
-          className={`inline-flex items-center px-2.5 py-0.5 text-xs font-medium ${
-            styles[status] || styles.default
-          }`}
-        >
-          {status}
-        </span>
-      );
-    };
-
-    switch (report.type) {
-      case "Harvest":
-        identifierCell = (
-          <td className="px-6 py-4 whitespace-nowrap text-sm font-mono">
-            {report.identifier}
-          </td>
-        );
-        detailsCell = (
-          <td className="px-6 py-4 whitespace-nowrap text-sm">
-            {report.herbSpecies}
-          </td>
-        );
-        statusCell = (
-          <td className="px-6 py-4 whitespace-nowrap text-sm">
-            {statusBadge(report.status)}
-          </td>
-        );
-        break;
-      case "Manufacturing":
-        identifierCell = (
-          <td className="px-6 py-4 whitespace-nowrap text-sm font-mono">
-            {report.batchId}
-          </td>
-        );
-        detailsCell = (
-          <td className="px-6 py-4 whitespace-nowrap text-sm">
-            {report.herbUsed}
-          </td>
-        );
-        statusCell = (
-          <td className="px-6 py-4 whitespace-nowrap text-sm">
-            {statusBadge(report.status)}
-          </td>
-        );
-        break;
-      case "Lab":
-        identifierCell = (
-          <td className="px-6 py-4 whitespace-nowrap text-sm font-mono">
-            {report.identifier}
-          </td>
-        );
-        detailsCell = (
-          <td className="px-6 py-4 whitespace-nowrap text-sm">
-            {report.testType}
-          </td>
-        );
-        statusCell = (
-          <td className="px-6 py-4 whitespace-nowrap text-sm">
-            {statusBadge(report.status)}
-          </td>
-        );
-        break;
-      default:
-        return null;
-    }
-
-    if (isAllReportsView) {
-      return (
-        <>
-          <td className="px-6 py-4 whitespace-nowrap text-sm">
-            <div className="flex items-center gap-2">
-              {getReportTypeIcon(report.type)}
-              <span>{report.type}</span>
-            </div>
-          </td>
-          {identifierCell}
-          {detailsCell}
-          {statusCell}
-        </>
-      );
-    } else {
-      return (
-        <>
-          {identifierCell}
-          {detailsCell}
-          {statusCell}
-        </>
-      );
-    }
-  };
-
-  const renderExpandedInfo = () => {
-    const testResultBadge = (result) => {
-      const resLower = result?.toLowerCase() || "";
-      let style = "bg-blue-600/30 text-blue-400";
-      if (resLower.includes("pass")) style = "bg-green-600/30 text-green-400";
-      if (resLower.includes("fail")) style = "bg-red-600/30 text-red-400";
-      return (
-        <span
-          className={`inline-flex items-center px-2.5 py-0.5 text-xs font-medium ${style}`}
-        >
-          {result}
-        </span>
-      );
-    };
-
-    switch (report.type) {
-      case "Harvest":
-        return (
-          <div className="px-6 py-4 bg-slate-800/30 border-t border-slate-700/50">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
-              <div className="space-y-2">
-                <p>
-                  <span className="text-slate-400">Harvest Weight:</span>{" "}
-                  <span className="text-white ml-2 font-semibold">
-                    {report.harvestWeightKg} kg
-                  </span>
-                </p>
-                <p>
-                  <MapPin className="h-4 w-4 inline mr-2 text-slate-500" />{" "}
-                  <span className="text-slate-400">Location:</span>{" "}
-                  <span className="text-white ml-2">{report.location}</span>
-                </p>
-                <p>
-                  <Calendar className="h-4 w-4 inline mr-2 text-slate-500" />{" "}
-                  <span className="text-slate-400">Season:</span>{" "}
-                  <span className="text-white ml-2">
-                    {report.harvestSeason}
-                  </span>
-                </p>
-              </div>
-              <div className="space-y-2">
-                <p>
-                  <Calendar className="h-4 w-4 inline mr-2 text-slate-500" />{" "}
-                  <span className="text-slate-400">Created:</span>{" "}
-                  <span className="text-white ml-2">
-                    {new Date(report.createdAt).toLocaleDateString()}
-                  </span>
-                </p>
-                <p>
-                  <FileText className="h-4 w-4 inline mr-2 text-slate-500" />{" "}
-                  <span className="text-slate-400">Report ID:</span>{" "}
-                  <span className="text-white ml-2 font-mono text-xs">
-                    {report.id}
-                  </span>
-                </p>
-              </div>
-            </div>
-          </div>
-        );
-      case "Manufacturing":
-        return (
-          <div className="px-6 py-4 bg-slate-800/30 border-t border-slate-700/50">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
-              <div className="space-y-2">
-                <p>
-                  <span className="text-slate-400">Quantity Used:</span>{" "}
-                  <span className="text-white ml-2 font-semibold">
-                    {report.quantityUsedKg} kg
-                  </span>
-                </p>
-                <p>
-                  <Calendar className="h-4 w-4 inline mr-2 text-slate-500" />{" "}
-                  <span className="text-slate-400">Effective Date:</span>{" "}
-                  <span className="text-white ml-2">
-                    {new Date(report.effectiveDate).toLocaleDateString()}
-                  </span>
-                </p>
-                <p>
-                  <Calendar className="h-4 w-4 inline mr-2 text-slate-500" />{" "}
-                  <span className="text-slate-400">Expiry Date:</span>{" "}
-                  <span className="text-white ml-2">
-                    {report.expiryDate
-                      ? new Date(report.expiryDate).toLocaleDateString()
-                      : "N/A"}
-                  </span>
-                </p>
-              </div>
-              <div className="space-y-2">
-                <p>
-                  <FileText className="h-4 w-4 inline mr-2 text-slate-500" />{" "}
-                  <span className="text-slate-400">Report ID:</span>{" "}
-                  <span className="text-white ml-2 font-mono text-xs">
-                    {report.id}
-                  </span>
-                </p>
-                <p>
-                  <Calendar className="h-4 w-4 inline mr-2 text-slate-500" />{" "}
-                  <span className="text-slate-400">Created:</span>{" "}
-                  <span className="text-white ml-2">
-                    {new Date(report.createdAt).toLocaleDateString()}
-                  </span>
-                </p>
-              </div>
-            </div>
-          </div>
-        );
-      case "Lab":
-        return (
-          <div className="px-6 py-4 bg-slate-800/30 border-t border-slate-700/50">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
-              <div className="space-y-2">
-                <p>
-                  <span className="text-slate-400">Test Result:</span>{" "}
-                  <span className="text-white ml-2">
-                    {testResultBadge(report.testResult)}
-                  </span>
-                </p>
-                <p>
-                  <FileText className="h-4 w-4 inline mr-2 text-slate-500" />{" "}
-                  <span className="text-slate-400">Manufacturing Report:</span>{" "}
-                  <span className="text-white ml-2 font-mono text-xs">
-                    {report.manufacturingReportId}
-                  </span>
-                </p>
-                <p>
-                  <Calendar className="h-4 w-4 inline mr-2 text-slate-500" />{" "}
-                  <span className="text-slate-400">Issued Date:</span>{" "}
-                  <span className="text-white ml-2">
-                    {new Date(report.issuedDate).toLocaleDateString()}
-                  </span>
-                </p>
-              </div>
-              <div className="space-y-2">
-                <p>
-                  <FileText className="h-4 w-4 inline mr-2 text-slate-500" />{" "}
-                  <span className="text-slate-400">Report ID:</span>{" "}
-                  <span className="text-white ml-2 font-mono text-xs">
-                    {report.id}
-                  </span>
-                </p>
-                <p>
-                  <Calendar className="h-4 w-4 inline mr-2 text-slate-500" />{" "}
-                  <span className="text-slate-400">Created:</span>{" "}
-                  <span className="text-white ml-2">
-                    {new Date(report.createdAt).toLocaleDateString()}
-                  </span>
-                </p>
-              </div>
-            </div>
-          </div>
-        );
-      default:
-        return null;
-    }
-  };
-
-  const colSpan = isAllReportsView ? 5 : 4;
+  const identifier = report.identifier || report.batchId || "—";
+  const detail     = report.herbSpecies || report.herbUsed || report.testType || "—";
 
   return (
     <>
-      <tr className="hover:bg-slate-800/50 transition-colors duration-200 border-b border-slate-700/30">
-        {renderBasicInfo()}
-        <td className="px-6 py-4 whitespace-nowrap text-sm">
+      <tr className="hover:bg-slate-800/40 transition-colors border-b border-slate-800/60">
+        <td className="px-5 py-4 text-sm whitespace-nowrap">{typeBadge[report.type]}</td>
+        <td className="px-5 py-4 text-sm font-mono text-slate-200 whitespace-nowrap">{identifier}</td>
+        <td className="px-5 py-4 text-sm text-slate-300 whitespace-nowrap">{detail}</td>
+        <td className="px-5 py-4 whitespace-nowrap">
+          <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium capitalize ${statusCls(report.status)}`}>
+            {report.status}
+          </span>
+        </td>
+        <td className="px-5 py-4 whitespace-nowrap">
           <button
-            onClick={() => toggleExpanded(index)}
-            className="flex items-center gap-1 px-3 py-1 text-xs bg-slate-700/50 border border-slate-600 text-slate-300 hover:bg-slate-600/50 transition-all duration-300"
+            onClick={onToggle}
+            className="flex items-center gap-1 px-3 py-1.5 text-xs bg-slate-800 border border-slate-700 text-slate-300 rounded-lg hover:bg-slate-700 transition-colors"
           >
-            {isExpanded ? (
-              <ChevronUp className="h-3 w-3" />
-            ) : (
-              <ChevronDown className="h-3 w-3" />
-            )}
+            {isExpanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
             {isExpanded ? "Hide" : "Details"}
           </button>
         </td>
       </tr>
+
       {isExpanded && (
         <tr>
-          <td colSpan={colSpan} className="p-0">
-            {renderExpandedInfo()}
+          <td colSpan={5} className="p-0">
+            <div className="px-6 py-4 bg-slate-950/50 border-t border-slate-800 text-sm text-slate-300 grid grid-cols-1 md:grid-cols-2 gap-3">
+              {report.type === "Harvest" && (
+                <>
+                  <p><span className="text-slate-500">Weight:</span> <span className="text-white ml-1">{report.harvestWeightKg} kg</span></p>
+                  <p><MapPin className="h-3.5 w-3.5 inline mr-1 text-slate-500" /><span className="text-slate-500">Location:</span> <span className="text-white ml-1">{report.location}</span></p>
+                  <p><Calendar className="h-3.5 w-3.5 inline mr-1 text-slate-500" /><span className="text-slate-500">Season:</span> <span className="text-white ml-1">{report.harvestSeason}</span></p>
+                  <p><FileText className="h-3.5 w-3.5 inline mr-1 text-slate-500" /><span className="text-slate-500">Report ID:</span> <span className="text-white ml-1 font-mono text-xs">{report.id}</span></p>
+                </>
+              )}
+              {report.type === "Manufacturing" && (
+                <>
+                  <p><span className="text-slate-500">Qty Used:</span> <span className="text-white ml-1">{report.quantityUsedKg} kg</span></p>
+                  <p><Calendar className="h-3.5 w-3.5 inline mr-1 text-slate-500" /><span className="text-slate-500">Effective:</span> <span className="text-white ml-1">{fmtDate(report.effectiveDate)}</span></p>
+                  <p><Calendar className="h-3.5 w-3.5 inline mr-1 text-slate-500" /><span className="text-slate-500">Expiry:</span> <span className="text-white ml-1">{fmtDate(report.expiryDate)}</span></p>
+                  <p><FileText className="h-3.5 w-3.5 inline mr-1 text-slate-500" /><span className="text-slate-500">Report ID:</span> <span className="text-white ml-1 font-mono text-xs">{report.id}</span></p>
+                </>
+              )}
+              {report.type === "Lab" && (
+                <>
+                  <p><span className="text-slate-500">Test Result:</span> <span className="text-white ml-1">{report.testResult}</span></p>
+                  <p><FileText className="h-3.5 w-3.5 inline mr-1 text-slate-500" /><span className="text-slate-500">MFG Report:</span> <span className="text-white ml-1 font-mono text-xs">{report.manufacturingReportId}</span></p>
+                  <p><Calendar className="h-3.5 w-3.5 inline mr-1 text-slate-500" /><span className="text-slate-500">Issued:</span> <span className="text-white ml-1">{fmtDate(report.issuedDate)}</span></p>
+                  <p><FileText className="h-3.5 w-3.5 inline mr-1 text-slate-500" /><span className="text-slate-500">Report ID:</span> <span className="text-white ml-1 font-mono text-xs">{report.id}</span></p>
+                </>
+              )}
+              <p><Calendar className="h-3.5 w-3.5 inline mr-1 text-slate-500" /><span className="text-slate-500">Created:</span> <span className="text-white ml-1">{fmtDate(report.createdAt)}</span></p>
+            </div>
           </td>
         </tr>
       )}
@@ -475,554 +253,359 @@ const ExpandableReportRow = ({
   );
 };
 
-// Generic Reports Table Component
-const ReportsTable = ({
-  reports,
-  reportType,
-  isLoading,
-  searchTerm,
-  statusFilter,
-  tableHeaders,
-  isAllReportsView = false,
-}) => {
-  const [currentPage, setCurrentPage] = useState(1);
-  const [expandedRows, setExpandedRows] = useState([]);
-  const reportsPerPage = 10;
+// ─── History Section (lazy, self-contained, uses safeFetch) ──────────────────
+const HistorySection = () => {
+  const [allReports,   setAllReports]   = useState([]);
+  const [counts,       setCounts]       = useState({ harvest: 0, manufacturing: 0, lab: 0 });
+  const [typeFilter,   setTypeFilter]   = useState("all");
+  const [searchTerm,   setSearchTerm]   = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [loading,      setLoading]      = useState(false);
+  const [fetched,      setFetched]      = useState(false);
+  const [expandedIds,  setExpandedIds]  = useState([]);
+  const [page,         setPage]         = useState(1);
+  const PER_PAGE = 10;
 
-  const filteredReports = reports.filter((report) => {
-    const searchLower = searchTerm.toLowerCase();
-    const matchesSearch =
-      !searchTerm ||
-      Object.values(report).some((val) =>
-        String(val).toLowerCase().includes(searchLower)
-      );
-    const matchesStatus =
-      statusFilter === "all" || report.status === statusFilter;
-    return matchesSearch && matchesStatus;
+  React.useEffect(() => {
+    if (fetched) return;
+    setLoading(true);
+    Promise.allSettled([
+      safeFetch("/api/admin/harvests"),
+      safeFetch("/api/admin/manufacturing_reports"),
+      safeFetch("/api/admin/lab_reports"),
+    ])
+      .then(([hRes, mRes, lRes]) => {
+        const h = (hRes.status === "fulfilled" ? hRes.value?.data || [] : []).map((r) => ({ ...r, type: "Harvest" }));
+        const m = (mRes.status === "fulfilled" ? mRes.value?.data || [] : []).map((r) => ({ ...r, type: "Manufacturing" }));
+        const l = (lRes.status === "fulfilled" ? lRes.value?.data || [] : []).map((r) => ({ ...r, type: "Lab" }));
+        const combined = [...h, ...m, ...l].sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+        setAllReports(combined);
+        setCounts({ harvest: h.length, manufacturing: m.length, lab: l.length });
+        if (combined.length > 0) toast.success(`Loaded ${combined.length} reports`);
+      })
+      .catch(() => toast.error("Failed to load reports"))
+      .finally(() => { setLoading(false); setFetched(true); });
+  }, []);
+
+  const filtered = allReports.filter((r) => {
+    const matchType   = typeFilter === "all" || r.type.toLowerCase() === typeFilter;
+    const matchStatus = statusFilter === "all" || r.status === statusFilter;
+    const matchSearch = !searchTerm || Object.values(r).some((v) => String(v).toLowerCase().includes(searchTerm.toLowerCase()));
+    return matchType && matchStatus && matchSearch;
   });
 
-  const totalPages = Math.ceil(filteredReports.length / reportsPerPage);
-  const startIndex = (currentPage - 1) * reportsPerPage;
-  const paginatedReports = filteredReports.slice(
-    startIndex,
-    startIndex + reportsPerPage
-  );
+  const totalPages = Math.max(1, Math.ceil(filtered.length / PER_PAGE));
+  const paginated  = filtered.slice((page - 1) * PER_PAGE, page * PER_PAGE);
 
-  const toggleExpanded = (indexInPage) => {
-    const reportId = paginatedReports[indexInPage].id;
-    setExpandedRows((prev) =>
-      prev.includes(reportId)
-        ? prev.filter((id) => id !== reportId)
-        : [...prev, reportId]
-    );
-  };
+  const toggleExpand = (id) =>
+    setExpandedIds((prev) => prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]);
 
-  useEffect(() => {
-    setCurrentPage(1);
-    setExpandedRows([]);
-  }, [searchTerm, statusFilter, reports]);
-
-  if (isLoading) {
-    return <LoadingSpinner message={`Loading ${reportType} reports...`} />;
-  }
-
-  const getEmptyState = () => {
-    const icons = {
-      Harvest: <Users className="h-16 w-16 text-slate-500 mx-auto mb-4" />,
-      Manufacturing: (
-        <Factory className="h-16 w-16 text-slate-500 mx-auto mb-4" />
-      ),
-      Lab: <FlaskConical className="h-16 w-16 text-slate-500 mx-auto mb-4" />,
-      All: <History className="h-16 w-16 text-slate-500 mx-auto mb-4" />,
-    };
+  if (loading) {
     return (
-      <div className="text-center py-12">
-        {icons[reportType]}
-        <p className="text-slate-500 text-lg mb-2">
-          No {reportType.toLowerCase()} reports found
-        </p>
-        <p className="text-slate-400 text-sm">
-          No data matches your current filters.
-        </p>
+      <div className="flex items-center justify-center py-16">
+        <Loader2 className="h-10 w-10 text-emerald-400 animate-spin" />
       </div>
     );
-  };
+  }
 
   return (
-    <div className="space-y-4">
-      {!isAllReportsView && (
-        <SectionTitle
-          title={`${reportType} Reports (${filteredReports.length})`}
-        />
-      )}
-      {filteredReports.length > 0 ? (
+    <div className="space-y-5">
+      <div className="flex items-center justify-between">
+        <h2 className="text-xl font-bold text-white flex items-center gap-2">
+          <History className="w-5 h-5 text-emerald-400" />
+          All Reports
+          <span className="text-sm font-normal text-slate-500">({filtered.length})</span>
+        </h2>
+        <button
+          onClick={() => { setFetched(false); }}
+          className="flex items-center gap-2 px-3 py-1.5 text-sm bg-slate-800 text-slate-300 border border-slate-700 rounded-xl hover:bg-slate-700 transition-colors"
+        >
+          <Loader2 className="h-3.5 w-3.5" /> Refresh
+        </button>
+      </div>
+
+      {/* Stat chips */}
+      <div className="flex flex-wrap gap-2">
+        {[
+          { id: "all",           label: `All (${allReports.length})`,                  color: "emerald" },
+          { id: "harvest",       label: `Harvest (${counts.harvest})`,                 color: "green"   },
+          { id: "manufacturing", label: `Manufacturing (${counts.manufacturing})`,      color: "blue"    },
+          { id: "lab",           label: `Lab (${counts.lab})`,                         color: "purple"  },
+        ].map(({ id, label }) => (
+          <button
+            key={id}
+            onClick={() => { setTypeFilter(id); setPage(1); }}
+            className={`px-3 py-1.5 rounded-xl text-xs font-medium border transition-all ${
+              typeFilter === id
+                ? "bg-emerald-500/20 border-emerald-500/50 text-emerald-300"
+                : "bg-slate-800 border-slate-700 text-slate-400 hover:text-slate-200"
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {/* Filters */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div className="relative">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-500 pointer-events-none" />
+          <input
+            type="text"
+            placeholder="Search by ID, herb, test type..."
+            value={searchTerm}
+            onChange={(e) => { setSearchTerm(e.target.value); setPage(1); }}
+            className="w-full pl-10 pr-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-white placeholder-slate-600 focus:outline-none focus:border-emerald-500 text-sm"
+          />
+        </div>
+        <select
+          value={statusFilter}
+          onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}
+          className="px-4 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-white focus:outline-none focus:border-emerald-500 text-sm"
+        >
+          <option value="all">All Statuses</option>
+          <option value="completed">Completed</option>
+          <option value="in-progress">In Progress</option>
+          <option value="final">Final</option>
+          <option value="cancelled">Cancelled</option>
+        </select>
+      </div>
+
+      {paginated.length === 0 ? (
+        <div className="text-center py-16 border border-dashed border-slate-800 rounded-2xl">
+          <History className="h-12 w-12 text-slate-700 mx-auto mb-3" />
+          <p className="text-slate-400 font-medium">No reports match your filters</p>
+        </div>
+      ) : (
         <>
-          <div className="overflow-x-auto">
-            <table className="min-w-full divide-y divide-slate-700">
+          <div className="overflow-x-auto rounded-2xl border border-slate-800">
+            <table className="min-w-full divide-y divide-slate-800">
               <thead>
-                <tr className="bg-slate-800/50 text-slate-400">
-                  {tableHeaders.map((header) => (
-                    <th
-                      key={header}
-                      scope="col"
-                      className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider"
-                    >
-                      {header}
+                <tr className="bg-slate-950/60">
+                  {["Type", "Identifier / Batch ID", "Details", "Status", "Actions"].map((h) => (
+                    <th key={h} className="px-5 py-3 text-left text-xs font-medium text-slate-500 uppercase tracking-wider">
+                      {h}
                     </th>
                   ))}
-                  <th
-                    scope="col"
-                    className="px-6 py-3 text-left text-xs font-medium uppercase tracking-wider"
-                  >
-                    Actions
-                  </th>
                 </tr>
               </thead>
-              <tbody className="bg-slate-900/40 text-slate-300 divide-y divide-slate-700/50">
-                {paginatedReports.map((report, index) => (
-                  <ExpandableReportRow
-                    key={report.id || index}
-                    report={report}
-                    expandedRows={expandedRows.filter((id) => id === report.id)}
-                    toggleExpanded={() => toggleExpanded(index)}
-                    index={report.id}
-                    isAllReportsView={isAllReportsView}
+              <tbody>
+                {paginated.map((r) => (
+                  <ExpandableRow
+                    key={r.id || r._id}
+                    report={r}
+                    isExpanded={expandedIds.includes(r.id || r._id)}
+                    onToggle={() => toggleExpand(r.id || r._id)}
                   />
                 ))}
               </tbody>
             </table>
           </div>
-          <Pagination
-            currentPage={currentPage}
-            totalPages={totalPages}
-            onPageChange={setCurrentPage}
-          />
+
+          {/* Pagination */}
+          {totalPages > 1 && (
+            <div className="flex items-center justify-between pt-4 border-t border-slate-800">
+              <span className="text-sm text-slate-500">Page {page} of {totalPages}</span>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  disabled={page === 1}
+                  className="flex items-center gap-1 px-3 py-2 text-sm bg-slate-800 border border-slate-700 text-slate-300 rounded-xl disabled:opacity-40 hover:bg-slate-700 transition-colors"
+                >
+                  <ChevronLeft className="h-4 w-4" /> Prev
+                </button>
+                <button
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  disabled={page === totalPages}
+                  className="flex items-center gap-1 px-3 py-2 text-sm bg-slate-800 border border-slate-700 text-slate-300 rounded-xl disabled:opacity-40 hover:bg-slate-700 transition-colors"
+                >
+                  Next <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+          )}
         </>
-      ) : (
-        getEmptyState()
       )}
     </div>
   );
 };
 
-// Admin Profile Component
-const AdminProfile = ({ profile, user, isLoading, onRefresh }) => {
-  if (isLoading || (!user && isLoading)) {
+// ─── Profile Section (lazy, self-contained, reads store directly) ─────────────
+const ProfileSection = () => {
+  const user    = useAuthStore((s) => s.user);
+  const profile = useAuthStore((s) => s.profile);
+  const [loading, setLoading] = useState(false);
+  const [fetched, setFetched] = useState(false);
+
+  const load = () => {
+    setLoading(true);
+    // Call getProfile without touching isLoading in useAuthStore
+    useAuthStore.getState().getProfile()
+      .catch(() => toast.error("Could not load profile."))
+      .finally(() => { setLoading(false); setFetched(true); });
+  };
+
+  React.useEffect(() => {
+    if (!fetched) load();
+  }, []);
+
+  if (loading) {
     return (
-      <div className="space-y-6">
-        <SectionTitle title="Admin Profile" />
-        <LoadingSpinner message="Loading profile..." />
+      <div className="flex items-center justify-center py-16">
+        <Loader2 className="h-10 w-10 text-emerald-400 animate-spin" />
       </div>
     );
   }
-
-  if (!user) {
-    return (
-      <div className="space-y-6">
-        <SectionTitle title="Admin Profile" />
-        <div className="text-center py-12">
-          <User className="h-16 w-16 text-slate-500 mx-auto mb-4" />
-          <p className="text-slate-500 text-lg mb-2">Profile Not Found</p>
-          <p className="text-slate-400 text-sm mb-4">
-            Unable to load your profile information.
-          </p>
-          <button
-            onClick={onRefresh}
-            className="px-4 py-2 bg-[#10b981] text-white border border-[#10b981] hover:bg-transparent hover:text-[#34d399] transition-all duration-300"
-          >
-            Retry
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  const formatDate = (dateString) =>
-    dateString
-      ? new Date(dateString).toLocaleDateString("en-US", {
-          year: "numeric",
-          month: "long",
-          day: "numeric",
-        })
-      : "N/A";
 
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
-        <SectionTitle title="Admin Profile" />
+        <h2 className="text-xl font-bold text-white flex items-center gap-2">
+          <User className="w-5 h-5 text-emerald-400" />
+          Admin Profile
+        </h2>
         <button
-          onClick={onRefresh}
-          className="flex items-center gap-2 px-3 py-1.5 text-sm bg-slate-700/50 text-slate-300 border border-slate-600 hover:bg-slate-600/50 transition-all duration-300"
+          onClick={load}
+          className="flex items-center gap-2 px-3 py-1.5 text-sm bg-slate-800 text-slate-300 border border-slate-700 rounded-xl hover:bg-slate-700 transition-colors"
         >
-          <Loader2 className={`h-4 w-4 ${isLoading ? "animate-spin" : ""}`} />
-          Refresh
+          <Loader2 className="h-3.5 w-3.5" /> Refresh
         </button>
       </div>
 
-      <div className="space-y-6 text-slate-300">
-        <div className="bg-slate-800/30 p-4 border border-slate-700/50">
-          <h4 className="text-lg font-semibold text-white mb-3">
-            Account Information
-          </h4>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <p>
-              <span className="text-sm text-slate-400">Full Name:</span>
-              <br />
-              <span className="font-medium text-white">{user.fullName}</span>
-            </p>
-            <p>
-              <span className="text-sm text-slate-400">Email:</span>
-              <br />
-              <span className="font-medium text-white">{user.email}</span>
-            </p>
-            <p>
-              <span className="text-sm text-slate-400">Role:</span>
-              <br />
-              <span className="font-medium text-white capitalize">
-                Administrator
-              </span>
-            </p>
-            <p>
-              <span className="text-sm text-slate-400">Member Since:</span>
-              <br />
-              <span className="font-medium text-white">
-                {formatDate(user.createdAt)}
-              </span>
-            </p>
-          </div>
+      <div className="bg-slate-950/50 p-5 border border-slate-800 rounded-2xl">
+        <p className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-4">Account</p>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {[
+            ["Full Name",    user?.fullName],
+            ["Email",        user?.email],
+            ["Role",         "Administrator"],
+            ["Member Since", fmtDate(user?.createdAt)],
+          ].map(([label, value]) => (
+            <div key={label}>
+              <p className="text-xs text-slate-500 mb-1">{label}</p>
+              <p className="text-white font-medium">{value}</p>
+            </div>
+          ))}
         </div>
+      </div>
 
-        <div className="flex items-center space-x-4">
-          <div className="p-4 bg-slate-700/50 border border-slate-600">
-            <User className="h-12 w-12 text-[#34d399]" />
-          </div>
-          <div>
-            <h4 className="text-xl font-bold text-white">
-              System Administrator
-            </h4>
-            <p className="text-sm text-slate-400">
-              Platform Administrator with full access
-            </p>
-            <p className="text-xs text-slate-500 mt-1">
-              Profile ID: {profile?.id || "N/A"}
-            </p>
-          </div>
+      <div className="flex items-center gap-4">
+        <div className="p-4 bg-emerald-500/10 border border-emerald-500/20 rounded-2xl">
+          <ShieldCheck className="h-10 w-10 text-emerald-400" />
         </div>
+        <div>
+          <h4 className="text-xl font-bold text-white">System Administrator</h4>
+          <p className="text-sm text-slate-400">Full platform access</p>
+          {profile?.id && <p className="text-xs text-slate-600 mt-0.5 font-mono">ID: {profile.id}</p>}
+        </div>
+      </div>
 
-        <div className="bg-gradient-to-r from-[#10b981]/20 to-blue-600/20 p-4 border border-[#34d399]/30">
-          <h4 className="text-lg font-semibold text-white mb-2">
-            Administrator Privileges
-          </h4>
-          <ul className="text-sm text-slate-300 space-y-1 list-disc list-inside">
-            <li>View all harvest, manufacturing, and lab reports</li>
-            <li>Access to complete system analytics</li>
-            <li>User management capabilities</li>
-            <li>System configuration access</li>
-          </ul>
-        </div>
+      <div className="bg-emerald-500/5 border border-emerald-500/20 rounded-2xl p-5">
+        <p className="text-sm font-semibold text-emerald-300 mb-2">Administrator Privileges</p>
+        <ul className="text-sm text-slate-400 space-y-1 list-disc list-inside">
+          <li>View all harvest, manufacturing, and lab reports</li>
+          <li>Grant on-chain roles to participants</li>
+          <li>Access complete system analytics</li>
+          <li>Full user management capabilities</li>
+        </ul>
       </div>
     </div>
   );
 };
 
-// Main Dashboard Component
+// ─── Main Dashboard ───────────────────────────────────────────────────────────
 const AdminDashboard = () => {
-  const [activeSection, setActiveSection] = useState("reports");
-  const [activeReportType, setActiveReportType] = useState("all");
-  const [searchTerm, setSearchTerm] = useState("");
-  const [statusFilter, setStatusFilter] = useState("all");
+  // ✅ Exact same hooks as working new code — nothing extra
+  const { user, logout }               = useAuthStore();
+  const { address, abi, isSupported, chainLabel } = useContracts();
 
-  const [harvestReports, setHarvestReports] = useState([]);
-  const [manufacturingReports, setManufacturingReports] = useState([]);
-  const [labReports, setLabReports] = useState([]);
-  const [allReports, setAllReports] = useState([]);
+  const [activeSection, setActiveSection] = useState("authorize");
 
-  const [isLoading, setIsLoading] = useState(false);
-
-  const logout = useAuthStore((state) => state.logout);
-  const getProfile = useAuthStore((state) => state.getProfile);
-  const authenticatedFetch = useAuthStore((state) => state.authenticatedFetch);
-
-  // Select the specific state values your component needs.
-  const profile = useAuthStore((state) => state.profile);
-  const user = useAuthStore((state) => state.user);
-  const profileLoading = useAuthStore((state) => state.isLoading);
-  const navigate = useNavigate();
-
-  useEffect(() => {
-    const loadData = async () => {
-      setIsLoading(true); // FIX: Was setLoading
-      try {
-        await fetchAllReports();
-        await getProfile();
-      } catch (error) {
-        console.error("Failed to load dashboard data", error);
-        toast.error("Could not load dashboard data.");
-      } finally {
-        setIsLoading(false); // FIX: Was setLoading
-      }
-    };
-
-    loadData();
-  }, []);
-
-  const fetchAllReports = async () => {
-    setIsLoading(true);
-    try {
-      const [harvestRes, manuRes, labRes] = await Promise.allSettled([
-        authenticatedFetch("/api/admin/harvests"),
-        authenticatedFetch("/api/admin/manufacturing_reports"),
-        authenticatedFetch("/api/admin/lab_reports"),
-      ]);
-
-      const harvestData =
-        harvestRes.status === "fulfilled" ? harvestRes.value?.data || [] : [];
-      const manuData =
-        manuRes.status === "fulfilled" ? manuRes.value?.data || [] : [];
-      const labData =
-        labRes.status === "fulfilled" ? labRes.value?.data || [] : [];
-
-      if (harvestRes.status === "rejected")
-        toast.error("Failed to fetch harvest reports");
-      if (manuRes.status === "rejected")
-        toast.error("Failed to fetch manufacturing reports");
-      if (labRes.status === "rejected")
-        toast.error("Failed to fetch lab reports");
-
-      const formattedHarvest = harvestData.map((r) => ({
-        ...r,
-        type: "Harvest",
-      }));
-      const formattedManu = manuData.map((r) => ({
-        ...r,
-        type: "Manufacturing",
-      }));
-      const formattedLab = labData.map((r) => ({ ...r, type: "Lab" }));
-
-      setHarvestReports(formattedHarvest);
-      setManufacturingReports(formattedManu);
-      setLabReports(formattedLab);
-      setAllReports(
-        [...formattedHarvest, ...formattedManu, ...formattedLab].sort(
-          (a, b) => new Date(b.createdAt) - new Date(a.createdAt)
-        )
-      );
-
-      const total = harvestData.length + manuData.length + labData.length;
-      if (total > 0) {
-        toast.success(`Loaded ${total} reports successfully`);
-      } else {
-        toast.error("No reports found or failed to load reports");
-      }
-    } catch (error) {
-      console.error("Error in fetchAllReports:", error);
-      toast.error("An unexpected error occurred while fetching reports");
-      setHarvestReports([]);
-      setManufacturingReports([]);
-      setLabReports([]);
-      setAllReports([]);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const handleLogout = async () => {
-    await logout();
-    navigate("/");
-  };
-
-  const renderReportsSection = () => {
-    const commonProps = { isLoading, searchTerm, statusFilter };
-    // Updated table headers without the Value column
-    const tableHeaders = {
-      all: ["Type", "Identifier / Batch ID", "Details", "Status"],
-      harvest: ["Identifier", "Herb Species", "Status"],
-      manufacturing: ["Batch ID", "Herb Used", "Status"],
-      lab: ["Identifier", "Test Type", "Status"],
-    };
-
-    switch (activeReportType) {
-      case "harvest":
-        return (
-          <ReportsTable
-            reports={harvestReports}
-            reportType="Harvest"
-            tableHeaders={tableHeaders.harvest}
-            {...commonProps}
-          />
-        );
-      case "manufacturing":
-        return (
-          <ReportsTable
-            reports={manufacturingReports}
-            reportType="Manufacturing"
-            tableHeaders={tableHeaders.manufacturing}
-            {...commonProps}
-          />
-        );
-      case "lab":
-        return (
-          <ReportsTable
-            reports={labReports}
-            reportType="Lab"
-            tableHeaders={tableHeaders.lab}
-            {...commonProps}
-          />
-        );
-      default:
-        return (
-          <ReportsTable
-            reports={allReports}
-            reportType="All"
-            tableHeaders={tableHeaders.all}
-            isAllReportsView={true}
-            {...commonProps}
-          />
-        );
+  const renderSection = () => {
+    switch (activeSection) {
+      case "authorize": return <AuthorizeSection address={address} abi={abi} isSupported={isSupported} />;
+      case "history":   return <HistorySection />;
+      case "profile":   return <ProfileSection />;
+      default:          return <AuthorizeSection address={address} abi={abi} isSupported={isSupported} />;
     }
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 p-8 text-white">
-      <Toaster />
-      <div className="container mx-auto max-w-7xl">
-        <nav className="flex items-center justify-between py-4 mb-8 border-b border-slate-700/50">
-          <div>
-            <h1 className="text-2xl font-bold">Admin Dashboard</h1>
-            <p className="text-slate-400 text-sm mt-1">
-              Monitoring {allReports.length} reports across the platform
+    <div className="max-w-7xl mx-auto px-4 py-8 space-y-8">
+      <Toaster
+        position="top-right"
+        toastOptions={{
+          style: {
+            background: "#1e293b",
+            color: "#f8fafc",
+            border: "1px solid #334155",
+            borderRadius: "12px",
+            fontSize: "14px",
+          },
+          success: { iconTheme: { primary: "#10b981", secondary: "#fff" } },
+          error:   { iconTheme: { primary: "#ef4444", secondary: "#fff" } },
+        }}
+      />
+
+      {/* ── Header (from working new code, unchanged) ── */}
+      <div className="bg-slate-900 border border-slate-800 rounded-3xl p-8 flex flex-col md:flex-row justify-between items-center gap-4">
+        <div>
+          <h1 className="text-3xl font-bold text-white flex items-center gap-3">
+            <ShieldCheck className="text-emerald-400 w-8 h-8" />
+            Protocol Control Center
+          </h1>
+          <p className="text-slate-400 mt-2">
+            Authenticated as:{" "}
+            <span className="text-slate-200">System Administrator</span>
+          </p>
+        </div>
+
+        <div className="flex items-center gap-3 flex-wrap justify-end">
+          <div className="bg-slate-950 px-6 py-3 rounded-2xl border border-slate-800 flex items-center gap-3">
+            <Activity className={`w-5 h-5 ${isSupported ? "text-emerald-400" : "text-yellow-400"}`} />
+            <span className="text-sm text-slate-400">
+              Network: <span className="text-white font-medium">{chainLabel || "Unknown"}</span>
+            </span>
+          </div>
+
+          <button
+            onClick={logout}
+            className="flex items-center gap-2 px-5 py-3 rounded-2xl border border-slate-700 text-slate-300 text-sm font-medium hover:bg-slate-800 hover:text-red-400 hover:border-red-500/40 transition-all"
+          >
+            <LogOut className="h-4 w-4" />
+            Logout
+          </button>
+        </div>
+      </div>
+
+      {/* ── Body ── */}
+      <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
+        {/* Sidebar */}
+        <div className="lg:col-span-1">
+          <div className="bg-slate-900 border border-slate-800 rounded-3xl p-4 space-y-1">
+            <p className="text-xs font-semibold text-slate-600 uppercase tracking-wider px-3 pb-2">
+              Navigation
             </p>
+            {NAV.map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                onClick={() => setActiveSection(id)}
+                className={`w-full flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-medium transition-all duration-200 text-left ${
+                  activeSection === id
+                    ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                    : "text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+                }`}
+              >
+                <Icon className="h-4 w-4 flex-shrink-0" />
+                {label}
+              </button>
+            ))}
           </div>
-          <div className="flex gap-3">
-            <button
-              onClick={handleLogout}
-              className="flex items-center gap-2 px-4 py-2 border border-[#34d399] bg-transparent text-[#34d399] font-semibold transition-all duration-300 hover:bg-[#10b981] hover:border-[#10b981] hover:text-white cursor-pointer"
-            >
-              <LogOut className="h-5 w-5" />
-              Logout
-            </button>
-            <button
-              onClick={() => setActiveSection("profile")}
-              className="flex items-center gap-2 px-4 py-2 border border-[#34d399] bg-transparent text-[#34d399] font-semibold transition-all duration-300 hover:bg-[#10b981] hover:border-[#10b981] hover:text-white cursor-pointer"
-            >
-              <User className="h-5 w-5" />
-              Profile
-            </button>
-          </div>
-        </nav>
+        </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-8">
-          <div className="md:col-span-1 space-y-4">
-            <Card>
-              <nav className="space-y-2">
-                <button
-                  onClick={() => {
-                    setActiveSection("reports");
-                    setActiveReportType("all");
-                  }}
-                  className={`w-full flex items-center gap-4 p-4 transition-all duration-300 cursor-pointer hover:bg-green-600/20 ${
-                    activeSection === "reports"
-                      ? "bg-green-600/30 border-l-4 border-green-500 text-white"
-                      : "text-slate-400"
-                  }`}
-                >
-                  <History className="h-5 w-5" />
-                  <div className="text-left">
-                    <div>All Reports</div>
-                    <div className="text-xs text-slate-500">
-                      {allReports.length} total
-                    </div>
-                  </div>
-                </button>
-              </nav>
-            </Card>
-
-            <Card>
-              <SectionTitle title="Platform Stats" />
-              <div className="space-y-2">
-                <button
-                  onClick={() => {
-                    setActiveSection("reports");
-                    setActiveReportType("harvest");
-                  }}
-                  className={`w-full flex items-center justify-between p-3 border transition-all duration-300 ${
-                    activeReportType === "harvest" &&
-                    activeSection === "reports"
-                      ? "bg-[#34d399]/20 border-[#34d399]"
-                      : "bg-slate-800/30 border-slate-700/30 hover:bg-slate-700/50"
-                  }`}
-                >
-                  <div className="flex items-center gap-2 text-sm text-slate-300">
-                    <Users className="h-5 w-5 text-green-400" /> Harvest Reports
-                  </div>
-                  <span className="text-white font-semibold">
-                    {harvestReports.length}
-                  </span>
-                </button>
-                <button
-                  onClick={() => {
-                    setActiveSection("reports");
-                    setActiveReportType("manufacturing");
-                  }}
-                  className={`w-full flex items-center justify-between p-3 border transition-all duration-300 ${
-                    activeReportType === "manufacturing" &&
-                    activeSection === "reports"
-                      ? "bg-[#34d399]/20 border-[#34d399]"
-                      : "bg-slate-800/30 border-slate-700/30 hover:bg-slate-700/50"
-                  }`}
-                >
-                  <div className="flex items-center gap-2 text-sm text-slate-300">
-                    <Factory className="h-5 w-5 text-blue-400" /> Manufacturing
-                  </div>
-                  <span className="text-white font-semibold">
-                    {manufacturingReports.length}
-                  </span>
-                </button>
-                <button
-                  onClick={() => {
-                    setActiveSection("reports");
-                    setActiveReportType("lab");
-                  }}
-                  className={`w-full flex items-center justify-between p-3 border transition-all duration-300 ${
-                    activeReportType === "lab" && activeSection === "reports"
-                      ? "bg-[#34d399]/20 border-[#34d399]"
-                      : "bg-slate-800/30 border-slate-700/30 hover:bg-slate-700/50"
-                  }`}
-                >
-                  <div className="flex items-center gap-2 text-sm text-slate-300">
-                    <FlaskConical className="h-5 w-5 text-purple-400" /> Lab
-                    Reports
-                  </div>
-                  <span className="text-white font-semibold">
-                    {labReports.length}
-                  </span>
-                </button>
-              </div>
-            </Card>
-          </div>
-
-          <div className="md:col-span-3">
-            <Card>
-              {activeSection === "reports" ? (
-                <>
-                  <ReportsFilter
-                    searchTerm={searchTerm}
-                    setSearchTerm={setSearchTerm}
-                    statusFilter={statusFilter}
-                    setStatusFilter={setStatusFilter}
-                  />
-                  {renderReportsSection()}
-                </>
-              ) : (
-                <AdminProfile
-                  profile={profile}
-                  user={user}
-                  isLoading={profileLoading}
-                  onRefresh={getProfile}
-                />
-              )}
-            </Card>
-          </div>
+        {/* Main panel */}
+        <div className="lg:col-span-3 bg-slate-900 border border-slate-800 rounded-3xl p-8">
+          {renderSection()}
         </div>
       </div>
     </div>

@@ -1,0 +1,10 @@
+[profile.default]
+src = "src"
+out = "out"
+libs = ["lib"]
+
+# Give full read/write access to the current folder and the parent folder (which contains your frontend)
+fs_permissions = [
+    { access = "read-write", path = "./" },
+    { access = "read-write", path = "../" }
+]

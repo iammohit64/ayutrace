@@ -11,7 +11,9 @@
   },
   "dependencies": {
     "@hookform/resolvers": "^5.2.2",
+    "@rainbow-me/rainbowkit": "^2.2.10",
     "@tailwindcss/vite": "^4.1.13",
+    "@tanstack/react-query": "^5.90.21",
     "axios": "^1.12.0",
     "framer-motion": "^12.23.12",
     "gsap": "^3.13.0",
@@ -24,6 +26,8 @@
     "react-icons": "^5.5.0",
     "react-router-dom": "^7.8.2",
     "tailwindcss": "^4.1.13",
+    "viem": "^2.45.3",
+    "wagmi": "^2.19.5",
     "zod": "^4.1.8",
     "zustand": "^5.0.8"
   },

@@ -19,7 +19,7 @@ const QRScannerModal = ({ qrData, onClose }) => {
   const { shareReportURL } = usePublicStore();
 
   // Hardcoded ngrok URL for reliable linking
-  const API_BASE_URL = "http://localhost:5000";
+  const API_BASE_URL = "http://localhost:5001";
   const reportUrl = `${API_BASE_URL}/api/qr/report/${qrData.qrCode}`;
   const shareableUrl = reportUrl; // Use the same URL for sharing
 
